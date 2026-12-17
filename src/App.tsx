@@ -226,6 +226,7 @@ export default function App() {
   const handleAddPerson = useCallback(
     (input: { name: string; categoryId: string | null; openAfter: boolean }) => {
       const now = Date.now();
+      const maxOrder = people.reduce((max, p) => Math.max(max, p.order ?? 0), 0);
       const newPerson: Person = {
         id: generateId(),
         name: input.name,
@@ -233,6 +234,8 @@ export default function App() {
         notes: '',
         status: 'not_started',
         favorite: false,
+        pinned: false,
+        order: Math.max(now, maxOrder + 1),
         categoryId: input.categoryId,
         tags: [],
         createdAt: now,
@@ -246,7 +249,7 @@ export default function App() {
         openPerson(newPerson.id);
       }
     },
-    [notify, openPerson, persistError]
+    [notify, openPerson, people, persistError]
   );
 
   const handleBulkAddPeople = useCallback(
@@ -258,6 +261,8 @@ export default function App() {
     }) => {
       if (input.names.length === 0) return;
       const baseTime = Date.now();
+      const maxOrder = people.reduce((max, p) => Math.max(max, p.order ?? 0), 0);
+      const startOrder = Math.max(baseTime, maxOrder + 1);
       const created: Person[] = input.names.map((name, idx) => ({
         id: generateId(),
         name,
@@ -265,6 +270,8 @@ export default function App() {
         notes: '',
         status: 'not_started',
         favorite: false,
+        pinned: false,
+        order: startOrder + idx,
         categoryId: input.categoryId,
         tags: input.tags,
         createdAt: baseTime + idx,
@@ -280,7 +287,7 @@ export default function App() {
         `Added ${created.length} ${created.length === 1 ? 'person' : 'people'}${skippedNote}.`
       );
     },
-    [notify, persistError]
+    [notify, people, persistError]
   );
 
   const handleUpdatePerson = useCallback(
@@ -294,6 +301,8 @@ export default function App() {
           | 'notes'
           | 'status'
           | 'favorite'
+          | 'pinned'
+          | 'order'
           | 'categoryId'
           | 'tags'
           | 'lastMessageEditedAt'
@@ -345,6 +354,65 @@ export default function App() {
       handleUpdatePerson(personId, { favorite: !target.favorite });
     },
     [handleUpdatePerson, people]
+  );
+
+  const handleTogglePin = useCallback(
+    (personId: string) => {
+      const target = people.find((p) => p.id === personId);
+      if (!target) return;
+      const nextPinned = !target.pinned;
+      handleUpdatePerson(personId, { pinned: nextPinned });
+      notify('success', nextPinned ? `Pinned ${target.name} to top.` : `Unpinned ${target.name}.`);
+    },
+    [handleUpdatePerson, notify, people]
+  );
+
+  const handleReorderPeople = useCallback(
+    (reorderedVisibleIds: string[]) => {
+      const visibleSet = new Set(reorderedVisibleIds);
+      const currentFullSorted = filterAndSortPeople(
+        people,
+        categories,
+        {
+          search: '',
+          status: 'all',
+          categoryId: 'all',
+          favoritesOnly: false,
+          tag: 'all',
+        },
+        settings.sortBy
+      ).map((r) => r.person);
+
+      // Replace visible slots with reorderedVisibleIds while preserving relative order of hidden items
+      const byId = new Map(people.map((p) => [p.id, p]));
+      let visibleCursor = 0;
+      const mergedFullOrder: Person[] = [];
+      for (const p of currentFullSorted) {
+        if (visibleSet.has(p.id) && visibleCursor < reorderedVisibleIds.length) {
+          const replacement = byId.get(reorderedVisibleIds[visibleCursor++]);
+          if (replacement) mergedFullOrder.push(replacement);
+        } else {
+          mergedFullOrder.push(p);
+        }
+      }
+      while (visibleCursor < reorderedVisibleIds.length) {
+        const extra = byId.get(reorderedVisibleIds[visibleCursor++]);
+        if (extra) mergedFullOrder.push(extra);
+      }
+
+      const updated = mergedFullOrder.map((p, idx) => ({
+        ...p,
+        order: idx,
+      }));
+      setPeople(updated);
+      void dbSavePeopleBulk(updated).catch(() => persistError('custom order'));
+
+      if (settings.sortBy !== 'custom') {
+        updateSettings({ sortBy: 'custom' });
+        notify('info', 'Switched to Custom Order.');
+      }
+    },
+    [categories, notify, people, persistError, settings.sortBy, updateSettings]
   );
 
   const handleBulkSetStatus = useCallback(
@@ -466,6 +534,31 @@ export default function App() {
         favorite
           ? `Added ${updated.length} person(s) to favorites.`
           : `Removed ${updated.length} person(s) from favorites.`
+      );
+    },
+    [notify, persistError]
+  );
+
+  const handleBulkSetPinned = useCallback(
+    (personIds: string[], pinned: boolean) => {
+      const idSet = new Set(personIds);
+      const updated: Person[] = [];
+      setPeople((prev) =>
+        prev.map((p) => {
+          if (!idSet.has(p.id)) return p;
+          const next = { ...p, pinned, updatedAt: Date.now() };
+          updated.push(next);
+          return next;
+        })
+      );
+      if (updated.length > 0) {
+        void dbSavePeopleBulk(updated).catch(() => persistError('bulk pin'));
+      }
+      notify(
+        'success',
+        pinned
+          ? `Pinned ${updated.length} person(s) to top.`
+          : `Unpinned ${updated.length} person(s).`
       );
     },
     [notify, persistError]
@@ -754,12 +847,15 @@ export default function App() {
             onOpenPerson={openPerson}
             onOpenRandomPerson={() => handleOpenRandomPerson()}
             onToggleFavorite={handleToggleFavorite}
+            onTogglePin={handleTogglePin}
+            onReorderPeople={handleReorderPeople}
             onDeletePeople={handleDeletePeople}
             onBulkSetStatus={handleBulkSetStatus}
             onBulkSetCategory={handleBulkSetCategory}
             onBulkAddTag={handleBulkAddTag}
             onBulkRemoveTag={handleBulkRemoveTag}
             onBulkSetFavorite={handleBulkSetFavorite}
+            onBulkSetPinned={handleBulkSetPinned}
             onNotify={notify}
           />
         )}

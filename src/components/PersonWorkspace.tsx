@@ -14,6 +14,7 @@ import {
   Maximize2,
   Minimize2,
   Pencil,
+  Pin,
   Plus,
   Redo2,
   RotateCcw,
@@ -54,7 +55,7 @@ interface PersonWorkspaceProps {
     patch: Partial<
       Pick<
         Person,
-        'name' | 'message' | 'notes' | 'status' | 'favorite' | 'categoryId' | 'tags' | 'lastMessageEditedAt'
+        'name' | 'message' | 'notes' | 'status' | 'favorite' | 'pinned' | 'categoryId' | 'tags' | 'lastMessageEditedAt'
       >
     >
   ) => void;
@@ -983,6 +984,17 @@ export const PersonWorkspace: React.FC<PersonWorkspaceProps> = ({
                 Completed
               </button>
             </div>
+
+            <button
+              type="button"
+              className={`btn btn-icon ${person.pinned ? 'btn-primary' : ''}`}
+              onClick={() => onUpdatePerson(person.id, { pinned: !person.pinned })}
+              title={person.pinned ? 'Unpin from top' : 'Pin to top'}
+              aria-pressed={person.pinned}
+              aria-label="Toggle pin to top"
+            >
+              <Pin size={16} fill={person.pinned ? 'currentColor' : 'none'} />
+            </button>
 
             <button
               type="button"

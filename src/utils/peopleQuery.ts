@@ -72,7 +72,17 @@ export function filterAndSortPeople(
     const a = aItem.person;
     const b = bItem.person;
 
+    // Pinned people always stay at the top (no pin limit)
+    if (a.pinned !== b.pinned) {
+      return a.pinned ? -1 : 1;
+    }
+
     switch (sortBy) {
+      case 'custom': {
+        if (a.order !== b.order) return a.order - b.order;
+        if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+        return a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
+      }
       case 'recently_edited': {
         const aTime = a.lastMessageEditedAt ?? a.updatedAt;
         const bTime = b.lastMessageEditedAt ?? b.updatedAt;

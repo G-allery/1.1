@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FileArchive,
   FileText,
+  GripVertical,
+  Pin,
   Plus,
   Search,
   Shuffle,
@@ -30,12 +32,15 @@ interface DashboardProps {
   onOpenPerson: (personId: string) => void;
   onOpenRandomPerson: () => void;
   onToggleFavorite: (personId: string) => void;
+  onTogglePin: (personId: string) => void;
+  onReorderPeople: (reorderedVisibleIds: string[]) => void;
   onDeletePeople: (personIds: string[]) => void;
   onBulkSetStatus: (personIds: string[], status: MessageStatus) => void;
   onBulkSetCategory: (personIds: string[], categoryId: string | null) => void;
   onBulkAddTag: (personIds: string[], tag: string) => void;
   onBulkRemoveTag: (personIds: string[], tag: string) => void;
   onBulkSetFavorite: (personIds: string[], favorite: boolean) => void;
+  onBulkSetPinned: (personIds: string[], pinned: boolean) => void;
   onNotify: (type: 'info' | 'success' | 'error', message: string) => void;
 }
 
@@ -74,18 +79,250 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onOpenPerson,
   onOpenRandomPerson,
   onToggleFavorite,
+  onTogglePin,
+  onReorderPeople,
   onDeletePeople,
   onBulkSetStatus,
   onBulkSetCategory,
   onBulkAddTag,
   onBulkRemoveTag,
   onBulkSetFavorite,
+  onBulkSetPinned,
   onNotify,
 }) => {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [deleteConfirmIds, setDeleteConfirmIds] = useState<string[] | null>(null);
   const [bulkTagInput, setBulkTagInput] = useState('');
   const [showBulkTagModal, setShowBulkTagModal] = useState(false);
+
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [previewOrderIds, setPreviewOrderIds] = useState<string[] | null>(null);
+  const rowRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const holdTimerRef = useRef<number | null>(null);
+  const previewOrderRef = useRef<string[] | null>(null);
+  const suppressClickRef = useRef(false);
+  const dragSessionRef = useRef<{
+    candidateId: string | null;
+    startX: number;
+    startY: number;
+    started: boolean;
+    fromHandle: boolean;
+  }>({
+    candidateId: null,
+    startX: 0,
+    startY: 0,
+    started: false,
+    fromHandle: false,
+  });
+
+  const filteredById = useMemo(() => {
+    const map = new Map<string, SearchMatchInfo>();
+    for (const item of filteredResults) map.set(item.person.id, item);
+    return map;
+  }, [filteredResults]);
+
+  const displayResults = useMemo(() => {
+    if (!previewOrderIds) return filteredResults;
+    const ordered: SearchMatchInfo[] = [];
+    for (const id of previewOrderIds) {
+      const item = filteredById.get(id);
+      if (item) ordered.push(item);
+    }
+    return ordered;
+  }, [filteredById, filteredResults, previewOrderIds]);
+
+  const clearHoldTimer = useCallback(() => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  }, []);
+
+  const beginDrag = useCallback(
+    (personId: string) => {
+      clearHoldTimer();
+      const initialIds = filteredResults.map((r) => r.person.id);
+      previewOrderRef.current = initialIds;
+      dragSessionRef.current.started = true;
+      setDraggingId(personId);
+      setPreviewOrderIds(initialIds);
+      document.body.style.userSelect = 'none';
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(14);
+      }
+    },
+    [clearHoldTimer, filteredResults]
+  );
+
+  const finishDrag = useCallback(
+    (commit: boolean) => {
+      clearHoldTimer();
+      document.body.style.userSelect = '';
+      const wasStarted = dragSessionRef.current.started;
+      const finalOrder = previewOrderRef.current;
+
+      dragSessionRef.current = {
+        candidateId: null,
+        startX: 0,
+        startY: 0,
+        started: false,
+        fromHandle: false,
+      };
+      previewOrderRef.current = null;
+      setDraggingId(null);
+      setPreviewOrderIds(null);
+
+      if (wasStarted) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 100);
+
+        if (commit && finalOrder) {
+          const originalIds = filteredResults.map((r) => r.person.id);
+          const changed = finalOrder.some((id, idx) => id !== originalIds[idx]);
+          if (changed) {
+            onReorderPeople(finalOrder);
+          }
+        }
+      }
+    },
+    [clearHoldTimer, filteredResults, onReorderPeople]
+  );
+
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const sess = dragSessionRef.current;
+      if (!sess.candidateId) return;
+
+      if (!sess.started) {
+        const dx = Math.abs(e.clientX - sess.startX);
+        const dy = Math.abs(e.clientY - sess.startY);
+        if (sess.fromHandle) {
+          if (dx > 3 || dy > 3) {
+            beginDrag(sess.candidateId);
+          }
+          return;
+        }
+        // Cancel hold if user starts scrolling before hold completes
+        if (dx > 8 || dy > 8) {
+          clearHoldTimer();
+          sess.candidateId = null;
+        }
+        return;
+      }
+
+      // Active hold-and-drop: prevent page scroll while dragging
+      if (e.cancelable) e.preventDefault();
+
+      // Gentle viewport edge auto-scroll
+      if (e.clientY < 72) {
+        window.scrollBy(0, -10);
+      } else if (e.clientY > window.innerHeight - 72) {
+        window.scrollBy(0, 10);
+      }
+
+      const currentOrder = previewOrderRef.current;
+      if (!currentOrder) return;
+
+      const activeId = sess.candidateId;
+      const activeItem = filteredById.get(activeId);
+      if (!activeItem) return;
+
+      const activePinned = activeItem.person.pinned;
+      const currentIdx = currentOrder.indexOf(activeId);
+      if (currentIdx === -1) return;
+
+      for (let targetIdx = 0; targetIdx < currentOrder.length; targetIdx++) {
+        const targetId = currentOrder[targetIdx];
+        if (targetId === activeId) continue;
+        const targetItem = filteredById.get(targetId);
+        // Keep pinned within pinned section, unpinned within unpinned section
+        if (!targetItem || targetItem.person.pinned !== activePinned) continue;
+
+        const el = rowRefs.current.get(targetId);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const midY = rect.top + rect.height / 2;
+
+        if ((targetIdx > currentIdx && e.clientY > midY) || (targetIdx < currentIdx && e.clientY < midY)) {
+          const nextOrder = [...currentOrder];
+          nextOrder.splice(currentIdx, 1);
+          nextOrder.splice(targetIdx, 0, activeId);
+          previewOrderRef.current = nextOrder;
+          setPreviewOrderIds(nextOrder);
+          break;
+        }
+      }
+    };
+
+    const onPointerUp = () => finishDrag(true);
+    const onPointerCancel = () => finishDrag(false);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && dragSessionRef.current.started) {
+        finishDrag(false);
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('keydown', onKeyDown);
+
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('keydown', onKeyDown);
+      clearHoldTimer();
+      document.body.style.userSelect = '';
+    };
+  }, [beginDrag, clearHoldTimer, filteredById, finishDrag]);
+
+  const handleStartPointer = (
+    e: React.PointerEvent,
+    personId: string,
+    fromHandle: boolean
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    if (!fromHandle) {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, input, select, a')) return;
+    }
+
+    clearHoldTimer();
+    dragSessionRef.current = {
+      candidateId: personId,
+      startX: e.clientX,
+      startY: e.clientY,
+      started: false,
+      fromHandle,
+    };
+
+    holdTimerRef.current = window.setTimeout(() => {
+      if (dragSessionRef.current.candidateId === personId && !dragSessionRef.current.started) {
+        beginDrag(personId);
+      }
+    }, fromHandle ? 100 : 280);
+  };
+
+  const handleKeyboardReorder = (personId: string, direction: -1 | 1) => {
+    const ids = filteredResults.map((r) => r.person.id);
+    const idx = ids.indexOf(personId);
+    if (idx === -1) return;
+    const targetIdx = idx + direction;
+    if (targetIdx < 0 || targetIdx >= ids.length) return;
+    const currentItem = filteredById.get(personId);
+    const targetItem = filteredById.get(ids[targetIdx]);
+    if (!currentItem || !targetItem || currentItem.person.pinned !== targetItem.person.pinned) {
+      return;
+    }
+    const next = [...ids];
+    next.splice(idx, 1);
+    next.splice(targetIdx, 0, personId);
+    onReorderPeople(next);
+  };
 
   const categoryById = useMemo(() => {
     const map = new Map<string, Category>();
@@ -335,6 +572,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             onChange={(e) => onChangeSort(e.target.value as SortOption)}
             aria-label="Sort people"
           >
+            <option value="custom">Sort: Custom order (hold &amp; drop)</option>
             <option value="recently_edited">Sort: Recently edited</option>
             <option value="recently_added">Sort: Recently added</option>
             <option value="alpha_asc">Sort: Alphabetical (A–Z)</option>
@@ -434,8 +672,15 @@ export const Dashboard: React.FC<DashboardProps> = ({
               {filteredResults.length !== people.length ? ` of ${people.length}` : ''})
             </span>
           </label>
-          {activeSelectedIds.length > 0 && (
+          {activeSelectedIds.length > 0 ? (
             <span>{activeSelectedIds.length} selected</span>
+          ) : (
+            <span>
+              {people.filter((p) => p.pinned).length > 0
+                ? `${people.filter((p) => p.pinned).length} pinned · `
+                : ''}
+              Hold &amp; drop to arrange
+            </span>
           )}
         </div>
       )}
@@ -468,8 +713,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
         </div>
       ) : (
         <div className="people-list">
-          {filteredResults.map(({ person, matchedFields }) => {
+          {displayResults.map(({ person, matchedFields }) => {
             const isSelected = selectedIds.has(person.id);
+            const isDragging = draggingId === person.id;
             const stats = personStatsMap.get(person.id) ?? { words: 0, charsNoWhitespace: 0 };
             const category = person.categoryId ? categoryById.get(person.categoryId) : undefined;
             const lastEdited = person.lastMessageEditedAt ?? person.updatedAt;
@@ -477,9 +723,37 @@ export const Dashboard: React.FC<DashboardProps> = ({
             return (
               <article
                 key={person.id}
-                className={`person-row ${isSelected ? 'selected' : ''}`}
+                ref={(el) => {
+                  if (el) rowRefs.current.set(person.id, el);
+                  else rowRefs.current.delete(person.id);
+                }}
+                onPointerDown={(e) => handleStartPointer(e, person.id, false)}
+                className={`person-row ${isSelected ? 'selected' : ''} ${
+                  isDragging ? 'dragging' : ''
+                } ${person.pinned ? 'pinned' : ''}`}
               >
-                <div className="person-checkbox-col">
+                <div className="person-checkbox-col" style={{ gap: '0.3rem' }}>
+                  <button
+                    type="button"
+                    className="drag-handle"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      handleStartPointer(e, person.id, true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'ArrowUp') {
+                        e.preventDefault();
+                        handleKeyboardReorder(person.id, -1);
+                      } else if (e.key === 'ArrowDown') {
+                        e.preventDefault();
+                        handleKeyboardReorder(person.id, 1);
+                      }
+                    }}
+                    title="Hold & drop to reorder (or use Arrow Up/Down)"
+                    aria-label={`Reorder ${person.name}`}
+                  >
+                    <GripVertical size={16} />
+                  </button>
                   <input
                     type="checkbox"
                     className="checkbox"
@@ -491,7 +765,10 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
                 <div
                   className="person-row-main"
-                  onClick={() => onOpenPerson(person.id)}
+                  onClick={() => {
+                    if (suppressClickRef.current) return;
+                    onOpenPerson(person.id);
+                  }}
                   role="button"
                   tabIndex={0}
                   onKeyDown={(e) => {
@@ -502,9 +779,17 @@ export const Dashboard: React.FC<DashboardProps> = ({
                   }}
                 >
                   <div className="person-row-top">
-                    <span className="person-name" dir="auto">
-                      {highlightText(person.name, filters.search)}
-                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap', minWidth: 0 }}>
+                      <span className="person-name" dir="auto">
+                        {highlightText(person.name, filters.search)}
+                      </span>
+                      {person.pinned && (
+                        <span className="tag-pill" title="Pinned to top">
+                          <Pin size={11} />
+                          <span>Pinned</span>
+                        </span>
+                      )}
+                    </div>
                     <span className="status-badge" data-status={person.status}>
                       {STATUS_LABELS[person.status]}
                     </span>
@@ -537,6 +822,18 @@ export const Dashboard: React.FC<DashboardProps> = ({
                 </div>
 
                 <div className="person-row-actions">
+                  <button
+                    type="button"
+                    className={`btn btn-ghost btn-icon-sm ${person.pinned ? 'is-pinned-btn' : ''}`}
+                    onClick={() => onTogglePin(person.id)}
+                    title={person.pinned ? 'Unpin from top' : 'Pin to top'}
+                    aria-pressed={person.pinned}
+                    aria-label={
+                      person.pinned ? `Unpin ${person.name}` : `Pin ${person.name} to top`
+                    }
+                  >
+                    <Pin size={15} fill={person.pinned ? 'currentColor' : 'none'} />
+                  </button>
                   <button
                     type="button"
                     className="btn btn-ghost btn-icon-sm"
@@ -633,6 +930,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
             >
               <Tag size={13} />
               <span>Tags</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onBulkSetPinned(activeSelectedIds, true)}
+            >
+              Pin to Top
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => onBulkSetPinned(activeSelectedIds, false)}
+            >
+              Unpin
             </button>
             <button
               type="button"

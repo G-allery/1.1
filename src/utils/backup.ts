@@ -13,6 +13,7 @@ import { normalizeName } from './textStats';
 const VALID_STATUSES = new Set<MessageStatus>(['not_started', 'draft', 'completed']);
 const VALID_THEMES = new Set(['system', 'light', 'dark']);
 const VALID_SORTS = new Set([
+  'custom',
   'recently_edited',
   'recently_added',
   'alpha_asc',
@@ -106,6 +107,13 @@ export function validateBackupData(raw: unknown): BackupValidationResult {
       notes: typeof item.notes === 'string' ? item.notes : '',
       status: safeStatus,
       favorite: Boolean(item.favorite),
+      pinned: Boolean(item.pinned),
+      order:
+        typeof item.order === 'number'
+          ? item.order
+          : typeof item.createdAt === 'number'
+            ? item.createdAt
+            : Date.now() + people.length,
       categoryId: typeof item.categoryId === 'string' ? item.categoryId : null,
       tags: Array.isArray(item.tags)
         ? Array.from(

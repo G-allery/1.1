@@ -138,8 +138,14 @@ export async function loadAllData(): Promise<LoadedDatabaseData> {
     ? { ...DEFAULT_SETTINGS, ...settingsRow.value }
     : DEFAULT_SETTINGS;
 
+  const normalizedPeople: Person[] = people.map((p, idx) => ({
+    ...p,
+    pinned: Boolean(p.pinned),
+    order: typeof p.order === 'number' ? p.order : p.createdAt ?? idx,
+  }));
+
   return {
-    people,
+    people: normalizedPeople,
     categories,
     phrases,
     history,

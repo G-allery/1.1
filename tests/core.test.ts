@@ -21,6 +21,8 @@ function makePerson(overrides: Partial<Person> & { id: string; name: string }): 
     notes: '',
     status: 'not_started',
     favorite: false,
+    pinned: false,
+    order: 0,
     categoryId: null,
     tags: [],
     createdAt: 1000,
@@ -318,4 +320,36 @@ test('encodeSyncCode and decodeSyncCode round-trip Arabic, English, and links wi
 
   const badCode = await decodeSyncCode('invalid-code');
   assert.equal(badCode.ok, false);
+});
+
+test('filterAndSortPeople keeps unlimited pinned people at top and respects custom order', () => {
+  const people: Person[] = [
+    makePerson({ id: '1', name: 'Zaid', pinned: false, order: 2 }),
+    makePerson({ id: '2', name: 'Amira', pinned: true, order: 1 }),
+    makePerson({ id: '3', name: 'Mona', pinned: true, order: 0 }),
+    makePerson({ id: '4', name: 'Karim', pinned: true, order: 3 }),
+    makePerson({ id: '5', name: 'Omar', pinned: false, order: 1 }),
+  ];
+
+  const defaultFilters = {
+    search: '',
+    status: 'all' as const,
+    categoryId: 'all',
+    favoritesOnly: false,
+    tag: 'all',
+  };
+
+  const customSorted = filterAndSortPeople(people, [], defaultFilters, 'custom');
+  // Pinned (3, 2, 4 by order) come first, then unpinned (5, 1 by order)
+  assert.deepEqual(
+    customSorted.map((r) => r.person.id),
+    ['3', '2', '4', '5', '1']
+  );
+
+  // Pinned people still float to top under alphabetical sort
+  const alphaSorted = filterAndSortPeople(people, [], defaultFilters, 'alpha_asc');
+  assert.deepEqual(
+    alphaSorted.map((r) => r.person.name),
+    ['Amira', 'Karim', 'Mona', 'Omar', 'Zaid']
+  );
 });

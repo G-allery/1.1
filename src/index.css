@@ -467,6 +467,45 @@ button:disabled {
   background: var(--bg-subtle);
 }
 
+.person-row.pinned {
+  border-color: var(--border-strong);
+}
+
+.person-row.dragging {
+  border-color: var(--text-primary);
+  background: var(--bg-subtle);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.14);
+  opacity: 0.96;
+  cursor: grabbing;
+}
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 32px;
+  border-radius: 4px;
+  color: var(--text-muted);
+  cursor: grab;
+  touch-action: none;
+  flex-shrink: 0;
+}
+
+.drag-handle:hover,
+.drag-handle:active {
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.is-pinned-btn {
+  color: var(--text-primary);
+}
+
 .person-checkbox-col {
   display: flex;
   align-items: center;

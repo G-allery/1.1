@@ -3,6 +3,7 @@ export type MessageStatus = 'not_started' | 'draft' | 'completed';
 export type ThemeMode = 'system' | 'light' | 'dark';
 
 export type SortOption =
+  | 'custom'
   | 'recently_edited'
   | 'recently_added'
   | 'alpha_asc'
@@ -18,6 +19,8 @@ export interface Person {
   notes: string;
   status: MessageStatus;
   favorite: boolean;
+  pinned: boolean;
+  order: number;
   categoryId: string | null;
   tags: string[];
   createdAt: number;
